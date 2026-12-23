@@ -1,60 +1,50 @@
-# Chess `Gym`
+# pytorch-chess-bot
 
-[![PyPI download month](https://img.shields.io/pypi/dm/chess-gym.svg)](https://pypi.python.org/pypi/chess-gym/)
-[![PyPI - Status](https://img.shields.io/pypi/status/chess-gym)](https://pypi.python.org/pypi/chess-gym/)
-[![PyPI](https://img.shields.io/pypi/v/chess-gym)](https://pypi.python.org/pypi/chess-gym/)
-![GitHub](https://img.shields.io/github/license/Ryan-Rudes/chess-gym)
-## I WILL DELETE THIS LATER, nevermind
-Gym Chess is an environment for reinforcement learning with the OpenAI gym module.
+A chess engine I built from scratch in PyTorch. It never sees a human game: one network plays both sides, learns from how those games end, and gets better by playing itself. You can play against any saved checkpoint on a PyQt6 board.
 
-<a href="https://imgbb.com/"><img src="https://i.ibb.co/Fw4fhzK/Screen-Shot-2020-10-27-at-2-30-21-PM.png" alt="Screen-Shot-2020-10-27-at-2-30-21-PM" border="0"></a>
+This is my first pass at an AlphaZero-style learner. It has the policy-and-value network and the self-play loop, but no tree search yet. [Hearts-NN](https://github.com/two-twentyseven/Hearts-NN) is where I took the full loop, search included.
 
-## Installation
+## How it learns
 
-1. Install [OpenAI Gym](https://github.com/openai/gym) and its dependencies. \
-`pip install gym`
-
-2. Download and install `chess_gym`: \
-`git clone https://github.com/Ryan-Rudes/chess-gym.git` \
-`cd chess-gym` \
-`python setup.py install` \
- \
- Or, you can use `pip` (you may view the package [here](https://pypi.org/project/chess-gym/)): \
-`pip install chess-gym --upgrade`
-
-## Environments
-<a href="https://ibb.co/dgLW9rH"><img src="https://i.ibb.co/NSmVhsG/Screen-Shot-2020-10-27-at-3-08-46-PM-copy.png" alt="Screen-Shot-2020-10-27-at-3-08-46-PM-copy" border="0"></a>
-
-## Example
-You can use the standard `Chess-v0` environment as so:
-```python
-import gym
-import chess_gym
-
-env = gym.make("Chess-v0")
-env.reset()
-
-terminal = False
-
-while not terminal:
-  action = env.action_space.sample()
-  observation, reward, terminal, info = env.step(action)
-  env.render()
-  
-env.close()
+```mermaid
+flowchart LR
+  board["Board"] --> enc["855 numbers: 64 squares × 13 piece types + castling, turn, clocks"]
+  enc --> net["Policy + value network"]
+  net --> pick["Sample a legal move"]
+  pick --> game["Self-play game"]
+  game --> reward["Win +1, loss −1, draw penalized"]
+  reward --> update["REINFORCE update with value baseline"]
+  update --> net
 ```
 
-There is also an environment for the Chess960 variant; its identifier is `Chess960-v0`
+**Encoding.** Every square gets a 13-way one-hot (empty, six white pieces, six black pieces), plus 23 extra inputs for side to move, castling rights, the fifty-move clock, en passant and repetition.
 
-## Further Info
-This environment will return 0 reward until the game has reached a terminal state. In the case of a draw, it will still return 0 reward. Otherwise, the reward will be either 1 or -1, depending upon the winning player.
-```python
-observation, reward, terminal, info = env.step(action)
+**Network.** Two convolution branches (3×3 and 5×5) read local patterns, deeper convolutions with squeeze-and-excitation weight the useful channels, and a self-attention block plus residual MLP layers combine the whole board. A policy head scores every move in a fixed move index, illegal moves are masked out, and a value head predicts who is winning.
+
+**Training.** REINFORCE with a learned value baseline and an entropy bonus that decays over training. Draws are penalized, and positions heading toward repetition, stalemate or insufficient material are penalized earlier, so the bot stops shuffling pieces into a draw. Early moves are sampled with a higher temperature for variety.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `tensor_game_conversion.py` | Board to tensor, and the move index |
+| `chess_policy_network.py` | The network and legal-move masking |
+| `self_play.py` | Batched self-play games and per-move rewards |
+| `selection_policy.py` | Temperature sampling over legal moves |
+| `train.py` | Replay buffer and the training loop |
+| `user_play.py` | PyQt6 board to play a checkpoint |
+| `chess_gym/` | The game environment, from [chess-gym](https://github.com/Ryan-Rudes/chess-gym) by Ryan Rudes (MIT) |
+
+## Run it
+
+```bash
+pip install torch chess gymnasium numpy cairosvg pillow PyQt6
+python train.py                      # short self-play run, saves policy_net.pt
+python user_play.py policy_net.pt    # play against it
 ```
-Here, `info` will be a dictionary containing the following information pertaining to the board configuration and game state:
-* [`turn`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.turn): The side to move (`chess.WHITE` or `chess.BLACK`).
-* [`castling_rights`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.castling_rights): Bitmask of the rooks with castling rights.
-* [`fullmove_number`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.fullmove_number): Counts move pairs. Starts at 1 and is incremented after every move of the black side.
-* [`halfmove_clock`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.halfmove_clock): The number of half-moves since the last capture or pawn move.
-* [`promoted`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.promoted): A bitmask of pieces that have been promoted.
-* [`ep_square`](https://python-chess.readthedocs.io/en/latest/core.html#chess.Board.ep_square): The potential en passant square on the third or sixth rank or `None`.
+
+`python unit_test.py` writes an untrained checkpoint if you want to try the board first.
+
+## What's next
+
+I'm rebuilding it around a Rust core so self-play is fast enough to reach 500,000+ games, and adding tree search the way Hearts-NN does.
